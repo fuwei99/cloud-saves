@@ -1077,38 +1077,38 @@ async function loadSave(tagName) {
                 return { success: false, message: '获取存档提交哈希失败' };
             }
 
-            // ======== 步骤3.5: 备份当前扩展的 _git_cloud_backup ========
-            // 将当前扩展遮蔽的 Git 目录移到临时位置，防止被 checkout 覆盖
+            // ======== 步骤3.5: 将遮蔽的 Git 目录移出工作区 ========
+            // 使用 rename（移动）而非 cp（复制），避免大目录复制耗时
+            // 移到临时目录，防止被 checkout 覆盖为存档中的旧版本
             const os = require('os');
             const tempBackupDir = path.join(os.tmpdir(), `cloud-saves-masked-${Date.now()}`);
-            const maskedBackupMap = new Map(); // originalGit -> backupPath
+            const maskedMoveMap = new Map(); // originalGit -> tempPath（已移走的 _git_cloud_backup）
+            await fs.mkdir(tempBackupDir, { recursive: true });
             for (const originalGit of maskedPaths) {
                 const hiddenPath = originalGit.replace(/\.git$/, GIT_BACKUP_NAME);
                 try {
-                    const stat = await fs.stat(hiddenPath);
-                    if (stat.isDirectory()) {
-                        const relPath = path.relative(DATA_DIR, hiddenPath);
-                        const backupPath = path.join(tempBackupDir, relPath);
-                        await fs.mkdir(path.dirname(backupPath), { recursive: true });
-                        await fs.cp(hiddenPath, backupPath, { recursive: true });
-                        maskedBackupMap.set(originalGit, backupPath);
-                    }
+                    const tempName = path.join(tempBackupDir, path.basename(path.dirname(originalGit)) + '_' + GIT_BACKUP_NAME);
+                    await fs.rename(hiddenPath, tempName);
+                    maskedMoveMap.set(originalGit, tempName);
                 } catch (e) { /* 目录不存在则跳过 */ }
             }
 
             // ======== 步骤4: 切换工作区到指定提交 ========
-            // 这一步会还原存档时提交的 _git_cloud_backup 目录到工作区
             await git.checkout(['-f', commit]);
 
-            // ======== 步骤4.5: 恢复当前扩展的 _git_cloud_backup ========
-            for (const [originalGit, backupPath] of maskedBackupMap) {
+            // ======== 步骤4.5: 将遮蔽的 Git 目录移回工作区 ========
+            for (const [originalGit, tempPath] of maskedMoveMap) {
                 const hiddenPath = originalGit.replace(/\.git$/, GIT_BACKUP_NAME);
                 try {
+                    // 确保父目录存在（checkout 可能删除了扩展目录）
+                    await fs.mkdir(path.dirname(hiddenPath), { recursive: true });
                     await fs.rm(hiddenPath, { recursive: true, force: true });
-                    await fs.cp(backupPath, hiddenPath, { recursive: true });
-                } catch (e) {}
+                    await fs.rename(tempPath, hiddenPath);
+                } catch (e) {
+                    console.error(`[cloud-saves] 无法恢复遮蔽目录: ${hiddenPath}`, e.message);
+                }
             }
-            // 清理临时备份目录
+            // 清理临时目录
             await fs.rm(tempBackupDir, { recursive: true, force: true }).catch(() => {});
 
         } finally {
