@@ -972,6 +972,70 @@ async function listSaves() {
  * 
  * @param {string} targetPath - 要扫描并恢复的目录
  */
+/**
+ * fixGitLineEndings - 修复 Git 目录中被 checkout 污染的 CRLF 换行
+ * 
+ * 问题：SillyTavern 数据仓库（Windows）在 checkout 存檔时会将 LF 转为 CRLF，
+ * 导致扩展的 .git 内部文件（refs, HEAD 等）被污染，引发 bad object 错误。
+ * 
+ * 此函数递归扫描 .git 目录，将所有非二进制文件的 
+
+ 换行恢复为 
+。
+ * 
+ * @param {string} gitDir - .git 目录的路径
+ */
+/**
+ * fixGitLineEndingsInExtensions - 扫描扩展目录，修复所有 .git 的行尾
+ * 
+ * @param {string} extensionsPath - extensions 目录路径
+ */
+async function fixGitLineEndingsInExtensions(extensionsPath) {
+    try {
+        const entries = await fs.readdir(extensionsPath, { withFileTypes: true });
+        for (const entry of entries) {
+            if (entry.isDirectory()) {
+                const gitDir = path.join(extensionsPath, entry.name, '.git');
+                try {
+                    const stat = await fs.stat(gitDir);
+                    if (stat.isDirectory()) {
+                        await fixGitLineEndings(gitDir);
+                    }
+                } catch (e) { /* .git 不存在则跳过 */ }
+            }
+        }
+    } catch (e) { /* 目录不可读则跳过 */ }
+}
+
+async function fixGitLineEndings(gitDir) {
+    const BINARY_EXTS = new Set(['.pack', '.idx', '.rev', '.bitmap', '.keep']);
+    async function scan(dir) {
+        try {
+            const entries = await fs.readdir(dir, { withFileTypes: true });
+            for (const entry of entries) {
+                const entryPath = path.join(dir, entry.name);
+                if (entry.isDirectory()) {
+                    await scan(entryPath);
+                } else if (entry.isFile()) {
+                    const ext = path.extname(entry.name).toLowerCase();
+                    if (BINARY_EXTS.has(ext)) continue;
+                    try {
+                        const buf = await fs.readFile(entryPath);
+                        // 检测是否为二进制（包含 NULL 字节）
+                        if (buf.includes(0)) continue;
+                        const text = buf.toString('utf8');
+                        if (text.indexOf('\r') >= 0) {
+                            const fixed = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+                            await fs.writeFile(entryPath, fixed, 'utf8');
+                        }
+                    } catch (e) { /* 跳过无法读取的文件 */ }
+                }
+            }
+        } catch (e) { /* 跳过无法访问的目录 */ }
+    }
+    await scan(gitDir);
+}
+
 async function restoreCheckoutGit(targetPath) {
     try {
         const entries = await fs.readdir(targetPath, { withFileTypes: true });
@@ -1118,6 +1182,9 @@ async function loadSave(tagName) {
             // b. 恢复存档中还原出来的 .git（被 checkout 放出来的 _git_cloud_backup）
             await restoreCheckoutGit(extensionsPath);
 
+            // ======== 步骤5.5: 修复被 CRLF 污染的 Git 文件 ========
+            // Windows checkout 会将 LF 转为 CRLF，导致 refs/HEAD 等文件损坏
+            await fixGitLineEndingsInExtensions(extensionsPath);
         }
 
         // ======== 步骤6: 记录当前加载的存档 ========
