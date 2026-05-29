@@ -1011,7 +1011,9 @@ async function fixGitLineEndingsInExtensions(extensionsPath) {
 }
 
 async function fixGitLineEndings(gitDir) {
-    const BINARY_EXTS = new Set(['.pack', '.idx', '.rev', '.bitmap', '.keep']);
+    const BINARY_EXTS = new Set(['.pack', '.idx', '.rev', '.bitmap']);
+    let fixedCount = 0;
+    let cleanedKeep = 0;
     async function scan(dir) {
         try {
             const entries = await fs.readdir(dir, { withFileTypes: true });
@@ -1020,6 +1022,14 @@ async function fixGitLineEndings(gitDir) {
                 if (entry.isDirectory()) {
                     await scan(entryPath);
                 } else if (entry.isFile()) {
+                    // 删除残留的 .gitkeep（会被 Git 误解析为 ref 导致 badRefName 错误）
+                    if (entry.name === '.gitkeep') {
+                        try {
+                            await fs.rm(entryPath, { force: true });
+                            cleanedKeep++;
+                        } catch (e) {}
+                        continue;
+                    }
                     const ext = path.extname(entry.name).toLowerCase();
                     if (BINARY_EXTS.has(ext)) continue;
                     try {
@@ -1030,6 +1040,7 @@ async function fixGitLineEndings(gitDir) {
                         if (text.indexOf('\r') >= 0) {
                             const fixed = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
                             await fs.writeFile(entryPath, fixed, 'utf8');
+                            fixedCount++;
                         }
                     } catch (e) { /* 跳过无法读取的文件 */ }
                 }
@@ -1037,6 +1048,9 @@ async function fixGitLineEndings(gitDir) {
         } catch (e) { /* 跳过无法访问的目录 */ }
     }
     await scan(gitDir);
+    if (fixedCount > 0 || cleanedKeep > 0) {
+        console.log(`[cloud-saves] Git 修复: ${gitDir} (CRLF: ${fixedCount}, .gitkeep: ${cleanedKeep})`);
+    }
 }
 
 async function restoreCheckoutGit(targetPath) {
