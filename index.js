@@ -1014,13 +1014,15 @@ async function fixGitLineEndings(gitDir) {
     const BINARY_EXTS = new Set(['.pack', '.idx', '.rev', '.bitmap']);
     let fixedCount = 0;
     let cleanedKeep = 0;
-    async function scan(dir) {
+    async function scan(dir, inObjects) {
         try {
             const entries = await fs.readdir(dir, { withFileTypes: true });
             for (const entry of entries) {
                 const entryPath = path.join(dir, entry.name);
                 if (entry.isDirectory()) {
-                    await scan(entryPath);
+                    // 标记是否进入了 objects/ 目录（包含二进制 zlib 数据，不可当作文本处理）
+                    const isObjects = inObjects || entry.name === 'objects';
+                    await scan(entryPath, isObjects);
                 } else if (entry.isFile()) {
                     // 删除残留的 .gitkeep（会被 Git 误解析为 ref 导致 badRefName 错误）
                     if (entry.name === '.gitkeep') {
@@ -1030,6 +1032,8 @@ async function fixGitLineEndings(gitDir) {
                         } catch (e) {}
                         continue;
                     }
+                    // objects/ 下的 loose object 文件是 zlib 压缩二进制数据，绝不能碰
+                    if (inObjects) continue;
                     const ext = path.extname(entry.name).toLowerCase();
                     if (BINARY_EXTS.has(ext)) continue;
                     try {
@@ -1047,7 +1051,7 @@ async function fixGitLineEndings(gitDir) {
             }
         } catch (e) { /* 跳过无法访问的目录 */ }
     }
-    await scan(gitDir);
+    await scan(gitDir, false);
     if (fixedCount > 0 || cleanedKeep > 0) {
         console.log(`[cloud-saves] Git 修复: ${gitDir} (CRLF: ${fixedCount}, .gitkeep: ${cleanedKeep})`);
     }
