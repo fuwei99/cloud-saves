@@ -1077,16 +1077,47 @@ async function loadSave(tagName) {
                 return { success: false, message: '获取存档提交哈希失败' };
             }
 
+            // ======== 步骤3.5: 备份当前扩展的 _git_cloud_backup ========
+            // 将当前扩展遮蔽的 Git 目录移到临时位置，防止被 checkout 覆盖
+            const os = require('os');
+            const tempBackupDir = path.join(os.tmpdir(), `cloud-saves-masked-${Date.now()}`);
+            const maskedBackupMap = new Map(); // originalGit -> backupPath
+            for (const originalGit of maskedPaths) {
+                const hiddenPath = originalGit.replace(/\.git$/, GIT_BACKUP_NAME);
+                try {
+                    const stat = await fs.stat(hiddenPath);
+                    if (stat.isDirectory()) {
+                        const relPath = path.relative(DATA_DIR, hiddenPath);
+                        const backupPath = path.join(tempBackupDir, relPath);
+                        await fs.mkdir(path.dirname(backupPath), { recursive: true });
+                        await fs.cp(hiddenPath, backupPath, { recursive: true });
+                        maskedBackupMap.set(originalGit, backupPath);
+                    }
+                } catch (e) { /* 目录不存在则跳过 */ }
+            }
+
             // ======== 步骤4: 切换工作区到指定提交 ========
             // 这一步会还原存档时提交的 _git_cloud_backup 目录到工作区
             await git.checkout(['-f', commit]);
+
+            // ======== 步骤4.5: 恢复当前扩展的 _git_cloud_backup ========
+            for (const [originalGit, backupPath] of maskedBackupMap) {
+                const hiddenPath = originalGit.replace(/\.git$/, GIT_BACKUP_NAME);
+                try {
+                    await fs.rm(hiddenPath, { recursive: true, force: true });
+                    await fs.cp(backupPath, hiddenPath, { recursive: true });
+                } catch (e) {}
+            }
+            // 清理临时备份目录
+            await fs.rm(tempBackupDir, { recursive: true, force: true }).catch(() => {});
 
         } finally {
             // ======== 步骤5: 双重恢复嵌套 Git 目录 ========
             // a. 恢复当前扩展的 .git（被 maskNestedGit 屏蔽的）
             await unmaskNestedGit(maskedPaths);
             // b. 恢复存档中还原出来的 .git（被 checkout 放出来的 _git_cloud_backup）
-            await restoreCheckoutGit(extensionsPath); 
+            await restoreCheckoutGit(extensionsPath);
+
         }
 
         // ======== 步骤6: 记录当前加载的存档 ========
