@@ -991,6 +991,7 @@ async function listSaves() {
  * @param {string} extensionsPath - extensions 目录路径
  */
 async function fixGitLineEndingsInExtensions(extensionsPath) {
+    let totalFixed = 0;
     try {
         const entries = await fs.readdir(extensionsPath, { withFileTypes: true });
         for (const entry of entries) {
@@ -1004,7 +1005,9 @@ async function fixGitLineEndingsInExtensions(extensionsPath) {
                 } catch (e) { /* .git 不存在则跳过 */ }
             }
         }
-    } catch (e) { /* 目录不可读则跳过 */ }
+    } catch (e) {
+        console.error('[cloud-saves] 扫描扩展目录失败:', e.message);
+    }
 }
 
 async function fixGitLineEndings(gitDir) {
