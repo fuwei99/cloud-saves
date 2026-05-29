@@ -1079,7 +1079,7 @@ async function loadSave(tagName) {
 
             // ======== 步骤4: 切换工作区到指定提交 ========
             // 这一步会还原存档时提交的 _git_cloud_backup 目录到工作区
-            await git.checkout(commit);
+            await git.checkout(['-f', commit]);
 
         } finally {
             // ======== 步骤5: 双重恢复嵌套 Git 目录 ========
